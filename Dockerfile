@@ -6,7 +6,7 @@
 #   2) runtime: copia solo el entorno virtual a una imagen limpia, sin uv ni cache.
 
 ARG PYTHON_IMAGE=python:3.13-slim-trixie
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.32
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.14
 
 FROM ${UV_IMAGE} AS uv
 
