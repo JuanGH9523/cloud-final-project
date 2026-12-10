@@ -33,6 +33,13 @@ resource "azurerm_postgresql_flexible_server" "postgresql" {
   public_network_access_enabled = true
 
   tags = var.tags
+
+  lifecycle {
+    # Azure asigna una zona de disponibilidad al crear el servidor si no se
+    # indica ninguna. Sin esto, el siguiente plan intenta quitarla (zone -> null)
+    # y el apply falla: la zona solo se puede cambiar con alta disponibilidad.
+    ignore_changes = [zone]
+  }
 }
 
 resource "azurerm_postgresql_flexible_server_database" "database" {
