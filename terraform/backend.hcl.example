@@ -1,0 +1,4 @@
+# Copiar como backend.hcl (ignorado por Git) con los outputs del bootstrap:
+#   terraform -chdir=terraform/bootstrap output
+resource_group_name  = "rg-cet-tfstate"
+storage_account_name = "stcettfstateXXXXXX"

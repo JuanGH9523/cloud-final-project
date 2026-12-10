@@ -1,0 +1,174 @@
+# Revision de cada pull request contra main. NUNCA aplica cambios en Azure.
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# bash con -eo pipefail: un fallo dentro de una tuberia hace fallar el paso.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TF_VERSION: "1.17.3"
+  UV_VERSION: "0.13.14"
+  IMAGE_NAME: cet-tracker
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  python:
+    name: Python (uv)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: uv.lock esta actualizado
+        run: uv lock --check
+
+      - name: Instalar dependencias exactas
+        run: uv sync --locked
+
+      - name: Lint (ruff)
+        run: uv run ruff check
+
+      - name: Formato (ruff)
+        run: uv run ruff format --check
+
+      - name: Ejecucion de prueba sin Azure
+        run: uv run tracker --dry-run
+
+  docker:
+    name: Imagen Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Construir imagen (sin publicar)
+        run: docker build --pull -t "${IMAGE_NAME}:pr-${GITHUB_SHA}" .
+
+      - name: Comprobar usuario no root
+        run: |
+          user="$(docker image inspect -f '{{.Config.User}}' "${IMAGE_NAME}:pr-${GITHUB_SHA}")"
+          echo "Usuario de la imagen: ${user}"
+          if [[ -z "$user" || "$user" == "0" || "$user" == root* ]]; then
+            echo "::error::La imagen se ejecuta como root"
+            exit 1
+          fi
+
+      - name: Ejecutar contenedor (--dry-run)
+        run: docker run --rm "${IMAGE_NAME}:pr-${GITHUB_SHA}" --dry-run
+
+  terraform-static:
+    name: Terraform (fmt, validate, test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt -check -recursive
+        run: terraform -chdir=terraform fmt -check -recursive -diff
+
+      - name: Validar bootstrap
+        working-directory: terraform/bootstrap
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validar infraestructura principal
+        working-directory: terraform
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Prueba de cableado entre modulos (providers simulados)
+        working-directory: terraform
+        run: terraform test
+
+  terraform-plan:
+    name: Terraform plan (Azure)
+    needs: terraform-static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: plan
+    # Los PR desde forks no reciben token OIDC ni secretos: se omite el plan.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_allowed_ips: ${{ secrets.TF_VAR_ALLOWED_IPS }}
+      TF_VAR_ssh_public_key: ${{ secrets.TF_VAR_SSH_PUBLIC_KEY }}
+      TF_VAR_budget_email: ${{ secrets.TF_VAR_BUDGET_EMAIL }}
+      TF_VAR_additional_ssh_public_keys: ${{ secrets.TF_VAR_ADDITIONAL_SSH_PUBLIC_KEYS || '[]' }}
+    steps:
+      - name: Comprobar configuracion de GitHub
+        env:
+          TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+          TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+        run: |
+          missing=()
+          for v in ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID TFSTATE_RESOURCE_GROUP \
+                   TFSTATE_STORAGE_ACCOUNT TF_VAR_allowed_ips TF_VAR_ssh_public_key TF_VAR_budget_email; do
+            [[ -n "${!v}" ]] || missing+=("$v")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Faltan variables/secretos de GitHub: ${missing[*]} (ver docs/cicd.md)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init (estado remoto, OIDC)
+        working-directory: terraform
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+
+      - name: terraform plan (sin bloquear el estado)
+        working-directory: terraform
+        # -lock=false: el plan solo lee; asi un PR nunca bloquea un despliegue en curso.
+        run: terraform plan -lock=false -no-color -out=tfplan
+
+      - name: Resumen del plan
+        working-directory: terraform
+        run: |
+          summary="$(terraform show -no-color tfplan | grep -E '^(Plan:|No changes)' || true)"
+          {
+            echo "### Terraform plan"
+            echo
+            echo "\`${summary:-sin resumen}\`"
+            echo
+            echo "El detalle esta en el log del job. Este workflow no aplica cambios."
+          } >> "$GITHUB_STEP_SUMMARY"
