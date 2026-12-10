@@ -36,3 +36,8 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Archivos temporales de revision
+revision_infraestructura.txt
+*.plan
+*.tfstate.backup

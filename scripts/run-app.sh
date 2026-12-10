@@ -24,7 +24,23 @@ for variable in "${required_vars[@]}"; do
         echo "ERROR: Falta la variable ${variable}" >&2
         exit 1
     fi
+
+    export "$variable"
 done
+
+# Comprobar herramientas necesarias
+for command in az docker; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        echo "ERROR: No esta instalado $command" >&2
+        exit 1
+    fi
+done
+
+# Comprobar que Docker esta disponible
+if ! docker info >/dev/null 2>&1; then
+    echo "ERROR: Docker no esta disponible" >&2
+    exit 1
+fi
 
 export POSTGRES_PORT="${POSTGRES_PORT:-5432}"
 export POSTGRES_SSLMODE="require"
@@ -84,6 +100,11 @@ POSTGRES_PASSWORD="$(retry az keyvault secret show \
     --name "$POSTGRES_SECRET_NAME" \
     --query value \
     --output tsv)"
+
+if [[ -z "$POSTGRES_PASSWORD" ]]; then
+    echo "ERROR: No se ha recuperado el secreto" >&2
+    exit 1
+fi
 
 export POSTGRES_PASSWORD
 

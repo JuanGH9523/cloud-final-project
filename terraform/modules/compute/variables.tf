@@ -47,3 +47,9 @@ variable "tags" {
   description = "Etiquetas de los recursos"
   type        = map(string)
 }
+
+variable "additional_ssh_public_keys" {
+  description = "Claves publicas SSH adicionales"
+  type        = list(string)
+  default     = []
+}
