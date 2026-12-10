@@ -19,7 +19,7 @@ locals {
   ]
 
   delegable_role_guids = join(", ", [
-    for role in data.azurerm_role_definition.delegable : role.role_definition_id
+    for role in data.azurerm_role_definition.delegable : basename(role.role_definition_id)
   ])
 }
 
@@ -110,27 +110,14 @@ resource "azurerm_user_assigned_identity" "github" {
   tags                = local.tags
 }
 
-resource "azurerm_federated_identity_credential" "pull_request" {
-  name                      = "github-pull-request"
-  resource_group_name       = azurerm_resource_group.bootstrap.name
-  user_assigned_identity_id = azurerm_user_assigned_identity.github.id
-  issuer                    = "https://token.actions.githubusercontent.com"
-  audience                  = ["api://AzureADTokenExchange"]
-  subject                   = "repo:${var.github_repository}:pull_request"
-}
-
 resource "azurerm_federated_identity_credential" "environment" {
   for_each = toset(var.github_environments)
 
   name                      = "github-environment-${each.value}"
-  resource_group_name       = azurerm_resource_group.bootstrap.name
   user_assigned_identity_id = azurerm_user_assigned_identity.github.id
   issuer                    = "https://token.actions.githubusercontent.com"
   audience                  = ["api://AzureADTokenExchange"]
   subject                   = "repo:${var.github_repository}:environment:${each.value}"
-
-  # Azure no admite crear credenciales federadas en paralelo sobre la misma identidad.
-  depends_on = [azurerm_federated_identity_credential.pull_request]
 }
 
 # ---------------------------------------------------------------------------

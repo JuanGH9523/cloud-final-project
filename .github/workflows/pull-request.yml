@@ -110,6 +110,7 @@ jobs:
     needs: terraform-static
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment: plan
     # Los PR desde forks no reciben token OIDC ni secretos: se omite el plan.
     if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:

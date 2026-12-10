@@ -32,9 +32,9 @@ variable "github_repository" {
 }
 
 variable "github_environments" {
-  description = "Environments de GitHub que podran autenticarse en Azure (deploy y destroy)"
+  description = "Environments autorizados para autenticarse en Azure mediante OIDC"
   type        = list(string)
-  default     = ["production", "destroy"]
+  default     = ["plan", "production", "destroy"]
 }
 
 variable "state_reader_principal_ids" {
