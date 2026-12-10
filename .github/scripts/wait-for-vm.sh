@@ -24,4 +24,7 @@ if ! docker info >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "VM lista: $(docker --version) | Azure CLI $(az version --query '\"azure-cli\"' -o tsv)"
+# La consulta JMESPath va entre comillas simples fuera de la cadena del echo:
+# dentro de "..." las comillas escapadas llegaban literales a --query.
+az_cli_version="$(az version --query '"azure-cli"' --output tsv 2>/dev/null || echo desconocida)"
+echo "VM lista: $(docker --version) | Azure CLI ${az_cli_version}"
