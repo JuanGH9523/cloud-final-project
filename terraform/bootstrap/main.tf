@@ -117,7 +117,7 @@ resource "azurerm_federated_identity_credential" "environment" {
   user_assigned_identity_id = azurerm_user_assigned_identity.github.id
   issuer                    = "https://token.actions.githubusercontent.com"
   audience                  = ["api://AzureADTokenExchange"]
-  subject                   = "repo:${var.github_repository}:environment:${each.value}"
+  subject                   = "repo:JuanGH9523@202001545/cloud-final-project@1491508386:environment:${each.value}"
 }
 
 # ---------------------------------------------------------------------------
