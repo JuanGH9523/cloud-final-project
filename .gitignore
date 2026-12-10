@@ -41,3 +41,5 @@ Thumbs.db
 revision_infraestructura.txt
 *.plan
 *.tfstate.backup
+# Configuracion local del backend remoto (ver terraform/backend.hcl.example)
+backend.hcl
