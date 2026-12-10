@@ -43,3 +43,5 @@ revision_infraestructura.txt
 *.tfstate.backup
 
 revision_companero.txt
+# Backend remoto de Terraform
+backend.hcl

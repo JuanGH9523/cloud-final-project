@@ -1,0 +1,14 @@
+# Solo se necesitan pyproject.toml, uv.lock, README.md y app/
+**
+
+!pyproject.toml
+!uv.lock
+!README.md
+!app/
+!app/**
+
+# Por si acaso, nunca incluir esto aunque este dentro de app/
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
