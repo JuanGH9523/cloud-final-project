@@ -1,0 +1,12 @@
+# Finales de linea LF para todo lo que se ejecuta en Linux (VM, contenedor, Actions).
+# Evita errores tipo "bad interpreter: /usr/bin/env: 'bash\r'" al trabajar desde Windows.
+* text=auto
+*.sh     text eol=lf
+*.py     text eol=lf
+*.tf     text eol=lf
+*.tftpl  text eol=lf
+*.yaml   text eol=lf
+*.yml    text eol=lf
+*.toml   text eol=lf
+*.lock   text eol=lf
+Dockerfile text eol=lf
