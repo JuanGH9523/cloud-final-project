@@ -119,7 +119,6 @@ retry docker pull "$FULL_IMAGE"
 echo "[5/5] Ejecutando Cloud Execution Tracker..."
 
 docker run --rm \
-    --name cet-tracker \
     --env AZURE_STORAGE_ACCOUNT_URL \
     --env AZURE_STORAGE_CONTAINER \
     --env POSTGRES_HOST \

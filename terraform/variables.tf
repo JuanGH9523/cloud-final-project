@@ -34,6 +34,7 @@ variable "environment" {
 variable "allowed_ips" {
   description = "Direcciones IPv4 publicas autorizadas"
   type        = list(string)
+  sensitive   = true
 
   validation {
     condition = length(var.allowed_ips) > 0 && alltrue([
@@ -84,6 +85,7 @@ variable "budget_amount" {
 variable "budget_email" {
   description = "Correo que recibira las alertas de presupuesto"
   type        = string
+  sensitive   = true
 }
 
 variable "postgresql_sku_name" {

@@ -16,6 +16,7 @@ variable "resource_group_name" {
 variable "allowed_ips" {
   description = "Direcciones IP autorizadas para SSH"
   type        = list(string)
+  sensitive   = true
 }
 
 variable "tags" {

@@ -43,13 +43,13 @@ resource "azurerm_postgresql_flexible_server_database" "database" {
 }
 
 resource "azurerm_postgresql_flexible_server_firewall_rule" "group" {
-  for_each = toset(var.allowed_ips)
+  count = nonsensitive(length(var.allowed_ips))
 
-  name      = "allow-group-${replace(each.value, ".", "-")}"
+  name      = "allow-group-${count.index + 1}"
   server_id = azurerm_postgresql_flexible_server.postgresql.id
 
-  start_ip_address = each.value
-  end_ip_address   = each.value
+  start_ip_address = var.allowed_ips[count.index]
+  end_ip_address   = var.allowed_ips[count.index]
 }
 
 resource "azurerm_postgresql_flexible_server_firewall_rule" "vm" {

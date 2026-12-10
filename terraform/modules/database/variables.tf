@@ -16,6 +16,7 @@ variable "resource_group_name" {
 variable "allowed_ips" {
   description = "Direcciones IP publicas del grupo"
   type        = list(string)
+  sensitive   = true
 }
 
 variable "vm_public_ip" {
