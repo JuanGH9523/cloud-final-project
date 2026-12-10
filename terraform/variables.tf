@@ -12,7 +12,7 @@ variable "project_name" {
 variable "location" {
   description = "Region de Azure"
   type        = string
-  default     = "westeurope"
+  default     = "denmarkeast"
 }
 
 variable "environment" {

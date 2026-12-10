@@ -2,7 +2,7 @@ subscription_id = "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
 
 project_name = "cet"
 environment  = "dev"
-location     = "westeurope"
+location = "denmarkeast"
 
 # Sustituir por las IP publicas reales del grupo
 allowed_ips = [
