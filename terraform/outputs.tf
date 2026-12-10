@@ -17,3 +17,18 @@ output "subnet_id" {
   description = "Identificador de la subred"
   value       = module.network.subnet_id
 }
+
+output "storage_account_name" {
+  description = "Nombre de la cuenta de almacenamiento"
+  value       = module.storage.storage_account_name
+}
+
+output "storage_account_url" {
+  description = "URL de Blob Storage"
+  value       = module.storage.storage_account_url
+}
+
+output "storage_container_name" {
+  description = "Contenedor utilizado por la aplicacion"
+  value       = module.storage.storage_container_name
+}

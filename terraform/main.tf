@@ -25,3 +25,12 @@ module "network" {
   allowed_ips         = var.allowed_ips
   tags                = local.tags
 }
+
+module "storage" {
+  source = "./modules/storage"
+
+  prefix              = local.prefix
+  location            = azurerm_resource_group.rg.location
+  resource_group_name = azurerm_resource_group.rg.name
+  tags                = local.tags
+}
