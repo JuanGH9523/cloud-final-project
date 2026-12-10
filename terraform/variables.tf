@@ -1,0 +1,75 @@
+variable "subscription_id" {
+  description = "Identificador de la suscripcion de Azure"
+  type        = string
+}
+
+variable "project_name" {
+  description = "Nombre del proyecto"
+  type        = string
+  default     = "cloud-tracker"
+}
+
+variable "location" {
+  description = "Region de Azure"
+  type        = string
+  default     = "westeurope"
+}
+
+variable "environment" {
+  description = "Entorno del proyecto"
+  type        = string
+  default     = "dev"
+}
+
+variable "allowed_ips" {
+  description = "Direcciones IPv4 publicas autorizadas"
+  type        = list(string)
+
+  validation {
+    condition = length(var.allowed_ips) > 0 && alltrue([
+      for ip in var.allowed_ips :
+      can(cidrnetmask("${ip}/32"))
+    ])
+    error_message = "Introduce direcciones IPv4 individuales, sin mascara."
+  }
+}
+
+variable "vm_size" {
+  description = "Tamano de la maquina virtual"
+  type        = string
+  default     = "Standard_B1ms"
+}
+
+variable "admin_username" {
+  description = "Usuario administrador de la maquina virtual"
+  type        = string
+  default     = "azureuser"
+}
+
+variable "ssh_public_key" {
+  description = "Clave publica SSH para acceder a la VM"
+  type        = string
+}
+
+variable "postgresql_admin_username" {
+  description = "Usuario administrador de PostgreSQL"
+  type        = string
+  default     = "cloudadmin"
+}
+
+variable "postgresql_database_name" {
+  description = "Nombre de la base de datos"
+  type        = string
+  default     = "cloud_project"
+}
+
+variable "budget_amount" {
+  description = "Presupuesto mensual para la alerta"
+  type        = number
+  default     = 20
+}
+
+variable "budget_email" {
+  description = "Correo que recibira las alertas de presupuesto"
+  type        = string
+}
