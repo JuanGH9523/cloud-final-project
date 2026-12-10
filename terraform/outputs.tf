@@ -52,3 +52,18 @@ output "postgresql_admin_username" {
   description = "Usuario administrador de PostgreSQL"
   value       = module.database.admin_username
 }
+
+output "key_vault_name" {
+  description = "Nombre de Azure Key Vault"
+  value       = module.keyvault.key_vault_name
+}
+
+output "key_vault_uri" {
+  description = "URI de Azure Key Vault"
+  value       = module.keyvault.key_vault_uri
+}
+
+output "postgresql_secret_name" {
+  description = "Nombre del secreto de PostgreSQL"
+  value       = module.keyvault.postgresql_secret_name
+}
