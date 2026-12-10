@@ -1,0 +1,17 @@
+#cloud-config
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - docker.io
+  - curl
+  - ca-certificates
+  - jq
+  - postgresql-client
+
+runcmd:
+  - [systemctl, enable, --now, docker]
+  - [bash, -c, "curl -fsSL https://aka.ms/InstallAzureCLIDeb -o /tmp/install-azure-cli.sh && bash /tmp/install-azure-cli.sh && rm -f /tmp/install-azure-cli.sh"]
+
+final_message: "Cloud Execution Tracker VM provisioned"

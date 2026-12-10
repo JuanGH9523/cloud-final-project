@@ -68,3 +68,22 @@ module "keyvault" {
 
   tags = local.tags
 }
+
+module "compute" {
+  source = "./modules/compute"
+
+  prefix              = local.prefix
+  location            = azurerm_resource_group.rg.location
+  resource_group_name = azurerm_resource_group.rg.name
+
+  subnet_id    = module.network.subnet_id
+  public_ip_id = module.network.public_ip_id
+
+  vm_size        = var.vm_size
+  admin_username = var.admin_username
+  ssh_public_key = var.ssh_public_key
+
+  cloud_init = file("${path.module}/../scripts/cloud-init.yaml.tftpl")
+
+  tags = local.tags
+}

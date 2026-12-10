@@ -67,3 +67,28 @@ output "postgresql_secret_name" {
   description = "Nombre del secreto de PostgreSQL"
   value       = module.keyvault.postgresql_secret_name
 }
+
+output "virtual_machine_id" {
+  description = "Identificador de la maquina virtual"
+  value       = module.compute.virtual_machine_id
+}
+
+output "virtual_machine_name" {
+  description = "Nombre de la maquina virtual"
+  value       = module.compute.virtual_machine_name
+}
+
+output "virtual_machine_principal_id" {
+  description = "Identidad gestionada de la maquina virtual"
+  value       = module.compute.virtual_machine_principal_id
+}
+
+output "virtual_machine_private_ip" {
+  description = "IP privada de la maquina virtual"
+  value       = module.compute.private_ip_address
+}
+
+output "virtual_machine_admin_username" {
+  description = "Usuario administrador de la maquina virtual"
+  value       = var.admin_username
+}
