@@ -1,0 +1,271 @@
+# Despliegue automatico al fusionar en main.
+#
+# Orden (resuelve el "huevo y la gallina" del primer despliegue):
+#   1. checks     -> valida Python, imagen y Terraform sin tocar Azure.
+#   2. terraform  -> apply: crea/actualiza ACR, VM, BD, Key Vault... y los roles.
+#                    La VM arranca sin necesitar la imagen.
+#   3. image      -> construye y publica la imagen en el ACR (que ya existe).
+#   4. run        -> espera a cloud-init y ejecuta scripts/run-app.sh en la VM
+#                    con la imagen del commit (que ya existe).
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# bash con -eo pipefail: un fallo dentro de una tuberia hace fallar el paso.
+defaults:
+  run:
+    shell: bash
+
+# Un solo despliegue/destroy a la vez sobre el mismo estado. Nunca se cancela
+# un apply a medias.
+concurrency:
+  group: terraform-cet-dev
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.17.3"
+  UV_VERSION: "0.13.14"
+  IMAGE_NAME: cet-tracker
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  checks:
+    name: Validaciones previas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Python
+        run: |
+          uv lock --check
+          uv sync --locked
+          uv run ruff check
+          uv run tracker --dry-run
+
+      - name: Construir imagen de prueba
+        run: |
+          docker build --pull -t "${IMAGE_NAME}:check" .
+          docker run --rm "${IMAGE_NAME}:check" --dry-run
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform fmt y validate
+        working-directory: terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+  terraform:
+    name: Terraform apply
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_allowed_ips: ${{ secrets.TF_VAR_ALLOWED_IPS }}
+      TF_VAR_ssh_public_key: ${{ secrets.TF_VAR_SSH_PUBLIC_KEY }}
+      TF_VAR_budget_email: ${{ secrets.TF_VAR_BUDGET_EMAIL }}
+      TF_VAR_additional_ssh_public_keys: ${{ secrets.TF_VAR_ADDITIONAL_SSH_PUBLIC_KEYS || '[]' }}
+    outputs:
+      resource_group_name: ${{ steps.out.outputs.resource_group_name }}
+      virtual_machine_name: ${{ steps.out.outputs.virtual_machine_name }}
+      acr_name: ${{ steps.out.outputs.acr_name }}
+      acr_login_server: ${{ steps.out.outputs.acr_login_server }}
+      key_vault_name: ${{ steps.out.outputs.key_vault_name }}
+      postgresql_secret_name: ${{ steps.out.outputs.postgresql_secret_name }}
+      postgresql_fqdn: ${{ steps.out.outputs.postgresql_fqdn }}
+      postgresql_database_name: ${{ steps.out.outputs.postgresql_database_name }}
+      postgresql_admin_username: ${{ steps.out.outputs.postgresql_admin_username }}
+      storage_account_url: ${{ steps.out.outputs.storage_account_url }}
+      storage_container_name: ${{ steps.out.outputs.storage_container_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init (estado remoto, OIDC)
+        working-directory: terraform
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}"
+
+      - name: terraform validate
+        working-directory: terraform
+        run: terraform validate
+
+      - name: terraform plan
+        working-directory: terraform
+        run: terraform plan -no-color -lock-timeout=5m -out=tfplan
+
+      - name: terraform apply
+        working-directory: terraform
+        run: terraform apply -no-color -lock-timeout=5m tfplan
+
+      - name: Leer outputs de Terraform
+        id: out
+        working-directory: terraform
+        run: |
+          terraform output -json > "$RUNNER_TEMP/tf-outputs.json"
+          for name in resource_group_name virtual_machine_name acr_name acr_login_server \
+                      key_vault_name postgresql_secret_name postgresql_fqdn \
+                      postgresql_database_name postgresql_admin_username \
+                      storage_account_url storage_container_name; do
+            value="$(jq -er --arg n "$name" '.[$n].value' "$RUNNER_TEMP/tf-outputs.json")" || {
+              echo "::error::Falta el output de Terraform '$name'"
+              exit 1
+            }
+            echo "${name}=${value}" >> "$GITHUB_OUTPUT"
+          done
+
+  image:
+    name: Publicar imagen en ACR
+    needs: terraform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ACR_NAME: ${{ needs.terraform.outputs.acr_name }}
+      ACR_LOGIN_SERVER: ${{ needs.terraform.outputs.acr_login_server }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Construir imagen
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${GITHUB_SHA}" \
+            -t "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:latest" .
+
+      - name: Login en ACR y push (con reintentos por propagacion de AcrPush)
+        run: |
+          # Un rol recien asignado puede tardar varios minutos en ser efectivo.
+          for attempt in $(seq 1 12); do
+            if az acr login --name "$ACR_NAME" --only-show-errors \
+               && docker push "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${GITHUB_SHA}" \
+               && docker push "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:latest"; then
+              echo "Imagen publicada: ${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${GITHUB_SHA}"
+              exit 0
+            fi
+            echo "Intento ${attempt}/12 fallido; reintentando en 30 s..."
+            sleep 30
+          done
+          echo "::error::No se pudo publicar la imagen en ${ACR_NAME}"
+          exit 1
+
+      - name: Comprobar que la etiqueta existe en el registro
+        run: |
+          az acr repository show-tags --name "$ACR_NAME" --repository "$IMAGE_NAME" \
+            --query "contains(@, '${GITHUB_SHA}')" --output tsv | grep -qx true
+
+  run:
+    name: Ejecutar la aplicacion en la VM
+    needs: [terraform, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RESOURCE_GROUP: ${{ needs.terraform.outputs.resource_group_name }}
+      VM_NAME: ${{ needs.terraform.outputs.virtual_machine_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Esperar a cloud-init, Docker y Azure CLI
+        run: |
+          RUN_TIMEOUT_SECONDS=1500 .github/scripts/vm-run-command.sh \
+            "cet-wait-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" .github/scripts/wait-for-vm.sh
+
+      - name: Preparar script remoto (run-app.sh + configuracion)
+        env:
+          ACR_NAME: ${{ needs.terraform.outputs.acr_name }}
+          ACR_LOGIN_SERVER: ${{ needs.terraform.outputs.acr_login_server }}
+          IMAGE_TAG: ${{ github.sha }}
+          KEY_VAULT_NAME: ${{ needs.terraform.outputs.key_vault_name }}
+          POSTGRES_SECRET_NAME: ${{ needs.terraform.outputs.postgresql_secret_name }}
+          POSTGRES_HOST: ${{ needs.terraform.outputs.postgresql_fqdn }}
+          POSTGRES_DB: ${{ needs.terraform.outputs.postgresql_database_name }}
+          POSTGRES_USER: ${{ needs.terraform.outputs.postgresql_admin_username }}
+          AZURE_STORAGE_ACCOUNT_URL: ${{ needs.terraform.outputs.storage_account_url }}
+          AZURE_STORAGE_CONTAINER: ${{ needs.terraform.outputs.storage_container_name }}
+        run: |
+          # Solo valores NO secretos. La contrasena la lee run-app.sh en la VM
+          # desde Key Vault con la identidad gestionada.
+          {
+            echo '#!/usr/bin/env bash'
+            for v in ACR_NAME ACR_LOGIN_SERVER IMAGE_NAME IMAGE_TAG KEY_VAULT_NAME \
+                     POSTGRES_SECRET_NAME POSTGRES_HOST POSTGRES_DB POSTGRES_USER \
+                     AZURE_STORAGE_ACCOUNT_URL AZURE_STORAGE_CONTAINER; do
+              [[ -n "${!v}" ]] || { echo "::error::Variable vacia: $v" >&2; exit 1; }
+              printf 'export %s=%q\n' "$v" "${!v}"
+            done
+            echo 'export POSTGRES_PORT=5432'
+            cat scripts/run-app.sh
+          } > "$RUNNER_TEMP/remote-run-app.sh"
+
+      - name: Ejecutar run-app.sh en la VM
+        run: |
+          .github/scripts/vm-run-command.sh \
+            "cet-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$RUNNER_TEMP/remote-run-app.sh" \
+            | tee "$RUNNER_TEMP/run-output.txt"
+
+      - name: Resumen
+        if: always()
+        run: |
+          {
+            echo "### Cloud Execution Tracker"
+            echo
+            echo "- Imagen: \`${{ needs.terraform.outputs.acr_login_server }}/${IMAGE_NAME}:${GITHUB_SHA}\`"
+            echo "- VM: \`${VM_NAME}\`"
+            echo
+            echo '```'
+            grep -E 'RESULTADO|execution_id=' "$RUNNER_TEMP/run-output.txt" 2>/dev/null || echo "sin salida"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

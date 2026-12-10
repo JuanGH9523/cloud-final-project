@@ -1,0 +1,131 @@
+# Destruccion MANUAL de la infraestructura principal (terraform/).
+# Nunca toca el bootstrap (rg-cet-tfstate): esta en otro estado, tiene un lock
+# CanNotDelete y prevent_destroy, y aqui se comprueba explicitamente.
+name: Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Escribe exactamente: destroy-cet-dev"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# bash con -eo pipefail: un fallo dentro de una tuberia hace fallar el paso.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: terraform-cet-dev
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.17.3"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  confirm:
+    name: Confirmacion
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Comprobar texto de confirmacion
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$CONFIRM" != "destroy-cet-dev" ]]; then
+            echo "::error::Confirmacion incorrecta. No se destruye nada."
+            exit 1
+          fi
+          echo "Confirmacion correcta. Falta la aprobacion del environment 'destroy'."
+
+  destroy:
+    name: Terraform destroy
+    needs: confirm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # El environment "destroy" exige la aprobacion de un revisor en GitHub.
+    environment: destroy
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_allowed_ips: ${{ secrets.TF_VAR_ALLOWED_IPS }}
+      TF_VAR_ssh_public_key: ${{ secrets.TF_VAR_SSH_PUBLIC_KEY }}
+      TF_VAR_budget_email: ${{ secrets.TF_VAR_BUDGET_EMAIL }}
+      TF_VAR_additional_ssh_public_keys: ${{ secrets.TF_VAR_ADDITIONAL_SSH_PUBLIC_KEYS || '[]' }}
+      TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: terraform init (estado remoto de la infraestructura principal)
+        working-directory: terraform
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${TFSTATE_RESOURCE_GROUP}" \
+            -backend-config="storage_account_name=${TFSTATE_STORAGE_ACCOUNT}"
+          echo "Estado: ${TFSTATE_STORAGE_ACCOUNT}/tfstate/cet-dev.tfstate"
+
+      - name: Plan de destruccion
+        working-directory: terraform
+        run: terraform plan -destroy -no-color -lock-timeout=5m -out=destroy.tfplan
+
+      - name: Comprobar que no se destruyen recursos compartidos
+        working-directory: terraform
+        run: |
+          terraform show -json destroy.tfplan > "$RUNNER_TEMP/destroy.json"
+
+          echo "Recursos que se van a eliminar:"
+          jq -r '.resource_changes[] | select(.change.actions | index("delete")) | "  - \(.address)"' \
+            "$RUNNER_TEMP/destroy.json"
+
+          # Ningun recurso del plan puede pertenecer al bootstrap.
+          shared="$(jq -r --arg rg "$TFSTATE_RESOURCE_GROUP" --arg st "$TFSTATE_STORAGE_ACCOUNT" '
+            .resource_changes[]
+            | select(.change.actions | index("delete"))
+            | select(
+                ((.change.before.name? // "") == $rg) or
+                ((.change.before.name? // "") == $st) or
+                ((.change.before.resource_group_name? // "") == $rg) or
+                ((.change.before.id? // "") | ascii_downcase | contains("/resourcegroups/" + ($rg | ascii_downcase) + "/"))
+              )
+            | .address' "$RUNNER_TEMP/destroy.json")"
+
+          if [[ -n "$shared" ]]; then
+            echo "::error::El plan incluye recursos del bootstrap: $shared"
+            exit 1
+          fi
+          echo "OK: el plan no incluye el estado remoto ni la identidad del pipeline."
+
+      - name: terraform apply (destroy)
+        working-directory: terraform
+        run: terraform apply -no-color -lock-timeout=5m destroy.tfplan
+
+      - name: Comprobar que el estado remoto sigue existiendo
+        run: |
+          az storage account show \
+            --resource-group "$TFSTATE_RESOURCE_GROUP" \
+            --name "$TFSTATE_STORAGE_ACCOUNT" \
+            --query "{cuenta:name, estado:provisioningState}" --output table
