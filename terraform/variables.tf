@@ -6,7 +6,7 @@ variable "subscription_id" {
 variable "project_name" {
   description = "Nombre del proyecto"
   type        = string
-  default     = "cloud-tracker"
+  default     = "cet"
 }
 
 variable "location" {
@@ -72,4 +72,16 @@ variable "budget_amount" {
 variable "budget_email" {
   description = "Correo que recibira las alertas de presupuesto"
   type        = string
+}
+
+variable "postgresql_sku_name" {
+  description = "Tamano del servidor PostgreSQL"
+  type        = string
+  default     = "B_Standard_B1ms"
+}
+
+variable "postgresql_storage_mb" {
+  description = "Almacenamiento de PostgreSQL en MB"
+  type        = number
+  default     = 32768
 }

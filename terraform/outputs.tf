@@ -32,3 +32,23 @@ output "storage_container_name" {
   description = "Contenedor utilizado por la aplicacion"
   value       = module.storage.storage_container_name
 }
+
+output "postgresql_server_name" {
+  description = "Nombre del servidor PostgreSQL"
+  value       = module.database.server_name
+}
+
+output "postgresql_fqdn" {
+  description = "Direccion del servidor PostgreSQL"
+  value       = module.database.postgresql_fqdn
+}
+
+output "postgresql_database_name" {
+  description = "Nombre de la base de datos"
+  value       = module.database.database_name
+}
+
+output "postgresql_admin_username" {
+  description = "Usuario administrador de PostgreSQL"
+  value       = module.database.admin_username
+}
