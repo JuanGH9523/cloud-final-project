@@ -1,0 +1,10 @@
+# Copiar como terraform.tfvars (ignorado por Git) y completar.
+subscription_id = "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
+
+project_name      = "cet"
+location          = "denmarkeast"
+github_repository = "JuanGH9523/cloud-final-project"
+
+# Object IDs (Microsoft Entra ID) de los otros miembros del grupo invitados
+# en la suscripcion. Obtener con: az ad user show --id <correo> --query id -o tsv
+state_reader_principal_ids = []
