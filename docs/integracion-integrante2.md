@@ -32,25 +32,25 @@
 
 Simulación hecha (con `az` y `docker` falsos): el script generado ejecuta `run-app.sh` completo, el contenedor recibe `POSTGRES_PASSWORD`, `POSTGRES_PORT=5432`, `POSTGRES_SSLMODE=require` y la imagen `…/cet-tracker:<sha>`.
 
-## Cambios en ficheros del Integrante 1
+## Correcciones aplicadas por el Integrante 1 en la integración
 
-| Fichero | Cambio | Motivo |
-|---|---|---|
-| `.gitignore` | Añadida la línea `backend.hcl` | Configuración local del backend |
+Revisadas en el PR #1 (`feature/integration`), todas correctas:
 
-Ningún otro fichero suyo se ha modificado.
+| Corrección | Revisión |
+|---|---|
+| `basename()` en los GUID de la condición ABAC | Corrige un error real: `role_definition_id` devuelve el ID completo y la condición necesita solo el GUID |
+| Credenciales OIDC solo para los environments `plan`, `production` y `destroy`, con el formato inmutable de `sub` (IDs numéricos) | Más seguro que la credencial `pull_request` original. Abrir un PR ya no da acceso a Azure sin aprobación |
+| `allowed_ips` y `budget_email` con `sensitive = true`; reglas del firewall por índice | Comprobado en el log del plan: no se filtra ninguna IP ni correo |
+| `run-app.sh` sin `--name` fijo | Resuelve la sugerencia 2 |
+| Bootstrap con `-parallelism=1` | Evita el error de escritura concurrente de credenciales federadas |
 
-## Sugerencias para el Integrante 1 (no aplicadas)
+Observación menor: en `terraform/bootstrap/variables.tf`, la variable `github_repository` ya no se usa porque el *subject* está escrito directamente en `main.tf`. No afecta al funcionamiento.
 
-1. `sensitive = true` en `allowed_ips` y `budget_email` (`terraform/variables.tf`): el repositorio es público y los logs de `plan` también.
-2. `run-app.sh`: `docker run --name cet-tracker` falla si quedó un contenedor con ese nombre (por ejemplo, tras un reinicio a mitad de una ejecución). Se puede añadir `docker rm -f cet-tracker 2>/dev/null || true` antes, o quitar `--name`.
-3. El contenedor `intermediate` no es necesario en la modalidad sin ETL (no molesta).
+## Estado de las pruebas en Azure
 
-## Pendiente de probar en Azure (requiere el bootstrap del propietario)
-
-- [ ] Bootstrap aplicado y variables y secretos de GitHub configurados.
-- [ ] PR de prueba: `terraform-plan` en verde (valida OIDC y backend).
+- [x] Bootstrap aplicado (13 recursos) y variables, secretos y environments configurados.
+- [x] PR #1: `terraform plan` en verde vía OIDC con estado remoto (31 recursos a crear, 0 a cambiar, 0 a destruir).
 - [ ] Primer deploy: apply, push a ACR, run en la VM.
-- [ ] Fichero en `executions` y fila en `executions` (evidencias).
+- [ ] Fichero en el contenedor `executions` y fila en la tabla `executions` (evidencias).
 - [ ] Segundo push: nueva ejecución sin sobrescribir.
 - [ ] Destroy y nuevo deploy seguidos (Key Vault con nombre nuevo; el estado remoto sigue).

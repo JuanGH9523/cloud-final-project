@@ -6,7 +6,7 @@ Responsable: Integrante 2.
 
 | Workflow | Disparador | Qué hace | ¿Toca Azure? |
 |---|---|---|---|
-| `pull-request.yml` | PR contra `main` | uv (`lock --check`, ruff, `--dry-run`), build de la imagen y prueba no root, `terraform fmt -check`, `validate` (raíz y bootstrap), `terraform test` (mocks), `terraform plan` | Solo lectura (`plan -lock=false`) |
+| `pull-request.yml` | PR contra `main` | uv (`lock --check`, ruff, `--dry-run`), build de la imagen y prueba no root, `terraform fmt -check`, `validate` (raíz y bootstrap), `terraform test` (mocks) y, tras aprobar el environment `plan`, `terraform plan` | Solo lectura (`plan -lock=false`) |
 | `deploy.yml` | push a `main` y manual | `checks` → `terraform apply` → build + push a ACR → espera a cloud-init → `run-app.sh` en la VM | Sí |
 | `destroy.yml` | Solo manual | Confirmación escrita + aprobación del environment `destroy` → `plan -destroy` → comprobación → `apply` | Sí (solo `rg-cet-dev` y el presupuesto) |
 
@@ -40,15 +40,15 @@ El script que se envía es `scripts/run-app.sh` (del Integrante 1), precedido de
 
 ## 2. Autenticación OIDC (sin contraseñas)
 
-GitHub emite en cada job un token firmado que dice "soy el repo X, en el contexto Y". La identidad gestionada `id-cet-github` tiene **credenciales federadas** que confían solo en estos contextos:
+GitHub emite en cada job un token firmado que dice "soy el repo X, en el contexto Y". La identidad gestionada `id-cet-github` tiene **credenciales federadas** que confían solo en estos contextos. El *subject* usa el formato inmutable de GitHub, con los identificadores numéricos del propietario (`202001545`) y del repositorio (`1491508386`):
 
 | Credencial | Subject | Lo usa |
 |---|---|---|
-| `github-pull-request` | `repo:JuanGH9523/cloud-final-project:pull_request` | `pull-request.yml` (plan) |
-| `github-environment-production` | `repo:JuanGH9523/cloud-final-project:environment:production` | `deploy.yml` |
-| `github-environment-destroy` | `repo:JuanGH9523/cloud-final-project:environment:destroy` | `destroy.yml` |
+| `github-environment-plan` | `repo:JuanGH9523@202001545/cloud-final-project@1491508386:environment:plan` | `pull-request.yml` (job `terraform-plan`) |
+| `github-environment-production` | `repo:JuanGH9523@202001545/cloud-final-project@1491508386:environment:production` | `deploy.yml` |
+| `github-environment-destroy` | `repo:JuanGH9523@202001545/cloud-final-project@1491508386:environment:destroy` | `destroy.yml` |
 
-Azure cambia ese token por uno de Entra ID de corta duración. No hay *client secret* que pueda filtrarse ni caducar. Un fork u otro repositorio no puede usarlo, y una rama cualquiera tampoco: solo los jobs con environment `production`/`destroy` o los PR.
+Azure cambia ese token por uno de Entra ID de corta duración. No hay *client secret* que pueda filtrarse ni caducar. Ningún fork, repositorio recreado con el mismo nombre ni job fuera de esos tres environments puede obtener acceso. Como no existe credencial para `pull_request`, abrir un PR no basta: alguien tiene que aprobar el environment `plan`.
 
 - **Terraform** usa OIDC directamente (`ARM_USE_OIDC=true`, `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`), tanto para el provider como para el backend.
 - **Azure CLI** (push a ACR, Run Command) usa `azure/login@v3` con `client-id`, `tenant-id` y `subscription-id`.
@@ -68,7 +68,9 @@ Ruta: repositorio → **Settings → Secrets and variables → Actions**.
 | `TFSTATE_RESOURCE_GROUP` | `... output -raw tfstate_resource_group_name` |
 | `TFSTATE_STORAGE_ACCOUNT` | `... output -raw tfstate_storage_account_name` |
 
-### Secrets
+### Secrets (en cada environment: `plan`, `production` y `destroy`)
+
+Se guardan como *environment secrets*, no como secretos del repositorio. Así solo los ven los jobs que ya han pasado las reglas de su environment (aprobación o rama `main`).
 
 | Nombre | Ejemplo | Motivo |
 |---|---|---|
@@ -89,20 +91,23 @@ gh variable set AZURE_SUBSCRIPTION_ID  --body "$(terraform -chdir=$B output -raw
 gh variable set TFSTATE_RESOURCE_GROUP --body "$(terraform -chdir=$B output -raw tfstate_resource_group_name)"
 gh variable set TFSTATE_STORAGE_ACCOUNT --body "$(terraform -chdir=$B output -raw tfstate_storage_account_name)"
 
-gh secret set TF_VAR_ALLOWED_IPS    --body '["IP1","IP2"]'
-gh secret set TF_VAR_SSH_PUBLIC_KEY < ~/.ssh/id_ed25519.pub
-gh secret set TF_VAR_ADDITIONAL_SSH_PUBLIC_KEYS --body '["ssh-ed25519 AAAA... companero"]'
-gh secret set TF_VAR_BUDGET_EMAIL   --body 'correo@ejemplo.com'
+for env in plan production destroy; do
+  gh secret set TF_VAR_ALLOWED_IPS    --env "$env" --body '["IP1","IP2"]'
+  gh secret set TF_VAR_SSH_PUBLIC_KEY --env "$env" < ~/.ssh/id_ed25519.pub
+  gh secret set TF_VAR_ADDITIONAL_SSH_PUBLIC_KEYS --env "$env" --body '["ssh-ed25519 AAAA... companero"]'
+  gh secret set TF_VAR_BUDGET_EMAIL   --env "$env" --body 'correo@ejemplo.com'
+done
 ```
 
 ### Environments (Settings → Environments)
 
 | Environment | Configuración |
 |---|---|
-| `production` | *Deployment branches and tags*: **Selected branches → `main`**. Sin revisores (el despliegue de la demo es automático) |
-| `destroy` | *Required reviewers*: JuanGH9523 (y/o el compañero). *Deployment branches*: `main` |
+| `plan` | *Required reviewers*: un miembro del grupo. Lo usa el `terraform plan` de los PR |
+| `production` | *Deployment branches and tags*: solo `main`. Sin revisores: el despliegue de la demo es automático al fusionar |
+| `destroy` | *Required reviewers*: un miembro del grupo. *Deployment branches*: solo `main` |
 
-Los nombres deben coincidir exactamente con las credenciales federadas (`production`, `destroy`).
+Los nombres deben coincidir exactamente con las credenciales federadas (`plan`, `production`, `destroy`). Además, `main` está protegida: solo se cambia mediante PR con revisión.
 
 ## 4. Permisos: pipeline frente a aplicación
 
@@ -132,13 +137,14 @@ La aplicación nunca recibe credenciales del pipeline, y el pipeline nunca recib
 - Ningún paso hace `set -x` ni imprime variables de entorno.
 - La aplicación no registra la contraseña (`repr=False` en la configuración) y los errores de PostgreSQL no la incluyen.
 - `run-app.sh` limpia `POSTGRES_PASSWORD` y usa un `AZURE_CONFIG_DIR` temporal.
-- Recomendación pendiente para el Integrante 1: marcar `allowed_ips` y `budget_email` como `sensitive = true` en `terraform/variables.tf`. Así `terraform plan` tampoco los muestra en claro.
+- `allowed_ips` y `budget_email` están marcadas como `sensitive = true`, así que `terraform plan` muestra `(sensitive value)`. Las reglas del firewall de PostgreSQL usan índices (`allow-group-1`, `allow-group-2`…) en vez de la IP en el nombre. Se ha comprobado en el log del plan del PR #1 que no aparece ninguna IP ni ningún correo.
 
 ## 6. Errores habituales
 
 | Error | Causa | Solución |
 |---|---|---|
-| `AADSTS70021: No matching federated identity record found` | El *subject* no coincide: falta `environment:` en el job, environment mal escrito o mayúsculas del repo | Revisar el nombre del environment y `github_repository` del bootstrap |
+| `AADSTS70021: No matching federated identity record found` | El *subject* no coincide: el job no declara `environment:`, el environment está mal escrito, o el formato no incluye los identificadores numéricos | Comparar el `sub` del token (se ve en el error) con el de `terraform/bootstrap/main.tf` |
+| El job `terraform-plan` del PR se queda en *Waiting* | El environment `plan` necesita aprobación | Un revisor pulsa *Review deployments → Approve* |
 | `AADSTS700016` / `Login failed` en `azure/login` | Falta `AZURE_CLIENT_ID` o `id-token: write` | Revisar variables y `permissions` |
 | `Error building ARM Config: ... OIDC` | Variables `ARM_*` vacías | Revisar Variables de GitHub |
 | `AuthorizationFailed ... roleAssignments/write` con condición | Se intenta asignar un rol fuera de la lista ABAC | Añadirlo a `delegable_roles` del bootstrap y reaplicar el bootstrap |

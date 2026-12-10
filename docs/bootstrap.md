@@ -2,13 +2,15 @@
 
 Responsable: Integrante 2. Ejecuta el bootstrap: **el propietario de la suscripción** (JuanGH9523), una sola vez.
 
+> **Estado actual:** el bootstrap ya está aplicado (13 recursos en `rg-cet-tfstate`, región `denmarkeast`). **No hay que repetirlo.** El propietario guarda una copia privada de su estado local fuera del repositorio. Esta guía sirve para entender el proceso y para reconstruirlo desde cero si alguna vez hiciera falta.
+
 ## 1. Qué es y por qué existe
 
 Terraform guarda en un fichero de estado (`.tfstate`) qué recursos ha creado. En este proyecto el estado se guarda en una cuenta de Azure Storage, pero esa cuenta no puede crearla la misma configuración que la usa: Terraform necesita el backend **antes** de crear nada. Por eso hay dos configuraciones separadas:
 
 | Carpeta | Qué crea | Estado | Quién lo aplica |
 |---|---|---|---|
-| `terraform/bootstrap/` | `rg-cet-tfstate`, cuenta `stcettfstate<sufijo>`, contenedor `tfstate`, identidad `id-cet-github` con OIDC y sus permisos | Local (`terraform.tfstate`, fuera de Git) | El propietario, a mano, una vez |
+| `terraform/bootstrap/` | `rg-cet-tfstate`, cuenta `stcettfstate<sufijo>`, contenedor `tfstate`, identidad `id-cet-github` con 3 credenciales OIDC (`plan`, `production`, `destroy`) y sus permisos | Local (`terraform.tfstate`, fuera de Git) | El propietario, a mano, una vez |
 | `terraform/` | Toda la infraestructura principal (`rg-cet-dev`) | Remoto: `tfstate/cet-dev.tfstate` | Solo GitHub Actions |
 
 `terraform destroy` en `terraform/` no puede borrar el bootstrap porque:
@@ -53,7 +55,9 @@ cp terraform.tfvars.example terraform.tfvars
 
 terraform init
 terraform plan -out=bootstrap.tfplan
-terraform apply bootstrap.tfplan
+# -parallelism=1: Azure no admite crear credenciales federadas en paralelo
+# sobre la misma identidad (error ConcurrentFederatedIdentityCredentialsWritesForSingleManagedIdentity).
+terraform apply -parallelism=1 bootstrap.tfplan
 terraform output
 ```
 
@@ -67,11 +71,11 @@ Copy-Item terraform.tfvars.example terraform.tfvars
 notepad terraform.tfvars
 terraform init
 terraform plan -out=bootstrap.tfplan
-terraform apply bootstrap.tfplan
+terraform apply -parallelism=1 bootstrap.tfplan
 terraform output
 ```
 
-Resultado esperado: `Apply complete! Resources: 13 added` (aprox.) y los outputs:
+Resultado esperado: `Apply complete! Resources: 13 added` y los outputs:
 
 ```
 github_client_id             = "xxxxxxxx-..."
@@ -84,6 +88,18 @@ tfstate_storage_account_name = "stcettfstateab12cd"
 ```
 
 Después: copiar esos valores a GitHub (ver [cicd.md](cicd.md#3-configurar-github)) y guardar una copia de `terraform/bootstrap/terraform.tfstate` fuera del repositorio (no contiene contraseñas, solo identificadores).
+
+### Sujeto OIDC con identificadores numéricos
+
+Las credenciales federadas usan el formato **inmutable** del claim `sub` de GitHub, que incluye el identificador numérico del propietario y del repositorio:
+
+```
+repo:JuanGH9523@202001545/cloud-final-project@1491508386:environment:<plan|production|destroy>
+```
+
+Con este formato, si alguien borra el repositorio y crea otro con el mismo nombre (o renombra la cuenta), el nuevo repositorio **no** hereda el acceso a Azure, porque sus identificadores son distintos. El sujeto está escrito en `terraform/bootstrap/main.tf`. Si se cambia de repositorio, hay que actualizarlo con los IDs nuevos (`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`) y reaplicar el bootstrap.
+
+No existe credencial para `pull_request`: el plan de los PR se ejecuta en el environment `plan`, que exige aprobación manual. Así, abrir un PR no basta para obtener un token de Azure.
 
 ## 4. Usar el estado remoto en local (solo `plan`)
 
@@ -103,6 +119,8 @@ Notas:
 | Error | Causa | Solución |
 |---|---|---|
 | `AuthorizationFailed ... roleAssignments/write` en el bootstrap | No eres Owner | Ejecutarlo el propietario |
+| `ConcurrentFederatedIdentityCredentialsWritesForSingleManagedIdentity` | Credenciales federadas creadas en paralelo | `terraform apply -parallelism=1` |
+| `The role assignment condition is invalid` | La condición ABAC necesita GUID, no el ID completo del rol | Ya corregido con `basename(role.role_definition_id)` |
 | `RequestDisallowedByPolicy` | Región no permitida en Azure for Students | Usar `denmarkeast` (o otra región permitida) |
 | `StorageAccountAlreadyTaken` | Nombre global ocupado | `terraform apply -replace=random_string.suffix` genera otro sufijo |
 | `403 AuthorizationPermissionMismatch` al hacer `terraform init` | Falta el rol de datos o aún no ha propagado | Esperar 5 min; comprobar `az role assignment list --scope <id contenedor>` |
