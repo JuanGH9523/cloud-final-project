@@ -28,9 +28,11 @@ variable "allowed_ips" {
   validation {
     condition = length(var.allowed_ips) > 0 && alltrue([
       for ip in var.allowed_ips :
-      can(cidrnetmask("${ip}/32"))
+      can(cidrnetmask("${ip}/32")) &&
+      ip != "0.0.0.0"
     ])
-    error_message = "Introduce direcciones IPv4 individuales, sin mascara."
+
+    error_message = "Introduce direcciones IPv4 individuales y no utilices 0.0.0.0."
   }
 }
 
@@ -84,4 +86,10 @@ variable "postgresql_storage_mb" {
   description = "Almacenamiento de PostgreSQL en MB"
   type        = number
   default     = 32768
+}
+
+variable "budget_start_date" {
+  description = "Fecha de inicio del presupuesto mensual"
+  type        = string
+  default     = "2026-12-01T00:00:00Z"
 }

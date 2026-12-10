@@ -1,0 +1,28 @@
+subscription_id = "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
+
+project_name = "cet"
+environment  = "dev"
+location     = "westeurope"
+
+# Sustituir por las IP publicas reales del grupo
+allowed_ips = [
+  "203.0.113.10",
+  "203.0.113.20"
+]
+
+# Maquina virtual
+vm_size        = "Standard_B1ms"
+admin_username = "azureuser"
+
+ssh_public_key = "ssh-rsa REEMPLAZAR_CON_CLAVE_PUBLICA"
+
+# PostgreSQL
+postgresql_admin_username = "cloudadmin"
+postgresql_database_name  = "cloud_project"
+postgresql_sku_name       = "B_Standard_B1ms"
+postgresql_storage_mb     = 32768
+
+# Presupuesto
+budget_amount     = 20
+budget_email      = "REEMPLAZAR_CON_CORREO"
+budget_start_date = "2026-12-01T00:00:00Z"
